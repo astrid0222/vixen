@@ -1,194 +1,648 @@
-import os,secrets
+import os
+import secrets
 from functools import wraps
-from flask import Flask,request,session,redirect,render_template_string,abort
-from werkzeug.security import generate_password_hash,check_password_hash
+from datetime import datetime, timezone, timedelta
+from urllib.parse import urlencode
+from flask import Flask, request, session, redirect, render_template_string, abort
+from werkzeug.security import generate_password_hash, check_password_hash
 from supabase import create_client
-app=Flask(__name__)
-app.secret_key=os.environ['SECRET_KEY']
-app.config.update(SESSION_COOKIE_SECURE=True,SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Lax')
-db=create_client(os.environ['SUPABASE_URL'],os.environ['SUPABASE_SERVICE_ROLE_KEY'])
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
-limiter=Limiter(get_remote_address,app=app,default_limits=["120 per minute"],storage_uri="memory://")
-HTML='''<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>VIXEN</title><style>*{box-sizing:border-box}body{background:#10070b;color:#fff;font:16px Arial;margin:auto;max-width:620px;padding:24px}h1{color:#ff3158;letter-spacing:9px;font-size:42px}h2{color:#ffb0bf}section{background:#211018;border:1px solid #652035;border-radius:18px;padding:20px;margin:16px 0}input,textarea,select,button{width:100%;padding:14px;margin:7px 0;border-radius:9px;border:1px solid #652035;background:#10070b;color:white;font:inherit}button{background:#a80030;font-weight:bold}a{color:#ff6482}small{color:#d4a5af}p{overflow-wrap:anywhere}nav{display:flex;gap:16px;flex-wrap:wrap}</style><h1>VIXEN</h1><small>MAKE YOUR PRESENCE KNOWN.</small>{% if session.get('uid') %}<nav><a href="/">Dashboard</a><a href="/ads">Advertisements</a><a href="/groups">Groups</a></nav>{% endif %}{% if error %}<p>{{error}}</p>{% endif %}{% if page in ['login','register'] %}<section><h2>{{page|title}}</h2><form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input name="username" placeholder="Username" required maxlength="50"><input name="password" type="password" placeholder="Password" required maxlength="128"><button>{{page|upper}}</button></form><a href="{{'/register' if page=='login' else '/login'}}">{{'Create account' if page=='login' else 'Sign in'}}</a></section>{% elif page=='home' %}<section><h2>Welcome, {{session.username}}</h2><p>Manage your promotional content.</p><a href="/ads">Manage advertisements</a><p><a href="/groups">Manage group chats</a></p><small>Telegram sending is not enabled.</small></section><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>LOG OUT</button></form>{% else %}<section><h2>{{'New advertisement' if page=='ads' else 'Register group'}}</h2><form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input name="name" placeholder="{{'Title' if page=='ads' else 'Group name'}}" required maxlength="100">{% if page=='ads' %}<textarea name="content" placeholder="Message" required maxlength="4096"></textarea><select name="interval">{% for n in [60,180,360,720,1440] %}<option value="{{n}}">Every {{n}} minutes</option>{% endfor %}</select>{% else %}<input name="content" placeholder="Group username or ID" required maxlength="200"><small>Only register groups allowing automated promotions. Permission is not verified.</small>{% endif %}<button>SAVE</button></form></section>{% for item in items %}<section><h2>{{item.title if page=='ads' else item.group_name}}</h2><p>{{item.message if page=='ads' else item.group_reference}}</p><small>{{('Interval: '~item.interval_minutes~' minutes (inactive)') if page=='ads' else 'Pending permission verification'}}</small><form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="delete" value="{{item.id}}"><button>REMOVE</button></form></section>{% endfor %}{% endif %}</html>'''
-def show(page,error='',items=()):
- return render_template_string(HTML,page=page,error=error,items=items,csrf=session.setdefault('csrf',secrets.token_hex(32)))
+
+app = Flask(__name__)
+app.secret_key = os.environ['SECRET_KEY']
+app.config.update(
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax'
+)
+
+db = create_client(
+    os.environ['SUPABASE_URL'],
+    os.environ['SUPABASE_SERVICE_ROLE_KEY']
+)
+
+limiter = Limiter(
+    get_remote_address,
+    app=app,
+    default_limits=["120 per minute"],
+    storage_uri="memory://"
+)
+
+HTML = '''
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VIXEN 2.0</title>
+<style>
+*{box-sizing:border-box}
+body{
+background:#10070b;
+color:white;
+font:15px Arial,sans-serif;
+max-width:650px;
+margin:auto;
+padding:22px;
+}
+h1{
+color:#ff3158;
+font-size:46px;
+letter-spacing:9px;
+margin-bottom:5px;
+}
+h2{color:#ffb0bf}
+small{color:#d4a5af}
+section{
+background:linear-gradient(145deg,#291019,#190b11);
+border:1px solid #652035;
+border-radius:18px;
+padding:20px;
+margin:16px 0;
+}
+input,textarea,select,button{
+width:100%;
+padding:14px;
+margin:7px 0;
+border-radius:10px;
+border:1px solid #652035;
+background:#10070b;
+color:white;
+font:inherit;
+}
+textarea{min-height:120px}
+button{
+background:linear-gradient(120deg,#a80030,#e52350);
+font-weight:bold;
+cursor:pointer;
+}
+button:disabled{opacity:.4}
+a{color:#ff6482}
+nav{
+display:flex;
+gap:12px;
+flex-wrap:wrap;
+padding:20px 0;
+}
+nav a{
+background:#291019;
+padding:10px;
+border-radius:8px;
+text-decoration:none;
+}
+p{overflow-wrap:anywhere;white-space:pre-wrap}
+.tiles{
+display:grid;
+grid-template-columns:1fr 1fr;
+gap:12px;
+}
+.tile{
+background:#291019;
+border:1px solid #652035;
+border-radius:14px;
+padding:20px 12px;
+text-decoration:none;
+text-align:center;
+}
+#countdown{
+font-size:28px;
+color:#ff3158;
+font-weight:bold;
+}
+</style>
+</head>
+<body>
+
+<h1>VIXEN</h1>
+<small>2.0 — BE SEEN. BE REMEMBERED.</small>
+
+{% if session.get('uid') %}
+<nav>
+<a href="/">Home</a>
+<a href="/ads">Ads</a>
+<a href="/groups">Groups</a>
+<a href="/schedule">Scheduler</a>
+<a href="/activity">Activity</a>
+<a href="/telegram">Telegram</a>
+<a href="/settings">Settings</a>
+</nav>
+{% endif %}
+
+{% if error %}
+<section>{{error}}</section>
+{% endif %}
+
+{% if page in ['login','register'] %}
+<section>
+<h2>{{page|title}}</h2>
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<input name="username" placeholder="Username" maxlength="50" required>
+<input name="password" type="password" placeholder="Password" maxlength="128" required>
+<button>{{page|upper}}</button>
+</form>
+<a href="{{'/register' if page=='login' else '/login'}}">
+{{'Create account' if page=='login' else 'Sign in'}}
+</a>
+</section>
+
+{% elif page=='home' %}
+<section>
+<h2>Welcome, {{session.username}}</h2>
+<p>Your promotion management dashboard.</p>
+<small>Manual promotion mode</small>
+</section>
+<div class="tiles">
+<a class="tile" href="/ads">ADVERTISEMENTS</a>
+<a class="tile" href="/groups">GROUP CHATS</a>
+<a class="tile" href="/schedule">SCHEDULER</a>
+<a class="tile" href="/activity">ACTIVITY LOGS</a>
+<a class="tile" href="/telegram">TELEGRAM</a>
+<a class="tile" href="/settings">MY ACCOUNT</a>
+</div>
+
+{% elif page in ['schedule','activity','telegram','settings','launch','edit'] %}
+{{extra|safe}}
+
+{% else %}
+<section>
+<h2>{{'New advertisement' if page=='ads' else 'Register group'}}</h2>
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<input name="name" placeholder="{{'Title' if page=='ads' else 'Group name'}}" maxlength="100" required>
+
+{% if page=='ads' %}
+<textarea name="content" placeholder="Advertisement message" maxlength="4096" required></textarea>
+<select name="interval">
+{% for n in [60,180,360,720,1440] %}
+<option value="{{n}}">Every {{n}} minutes</option>
+{% endfor %}
+</select>
+{% else %}
+<input name="content" placeholder="Group username or ID" maxlength="200" required>
+<small>Only register groups that permit promotions.</small>
+{% endif %}
+
+<button>SAVE</button>
+</form>
+</section>
+
+{% for item in items %}
+<section>
+<h2>{{item.title if page=='ads' else item.group_name}}</h2>
+<p>{{item.message if page=='ads' else item.group_reference}}</p>
+
+{% if page=='ads' %}
+<a href="/open-telegram/{{item.id}}">OPEN IN TELEGRAM</a>
+<p><a href="/edit-ad/{{item.id}}">EDIT ADVERTISEMENT</a></p>
+{% endif %}
+
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<input type="hidden" name="delete" value="{{item.id}}">
+<button>REMOVE</button>
+</form>
+</section>
+{% endfor %}
+{% endif %}
+
+</body>
+</html>
+'''
+
+def show(page, error='', items=(), extra=''):
+    return render_template_string(
+        HTML,
+        page=page,
+        error=error,
+        items=items,
+        extra=extra,
+        csrf=session.setdefault('csrf', secrets.token_hex(32))
+    )
+
 @app.before_request
 def guard():
- if request.method=='POST' and (not session.get('csrf') or not secrets.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
+    if request.method == 'POST':
+        token = session.get('csrf')
+        if not token or not secrets.compare_digest(
+            token, request.form.get('csrf', '')
+        ):
+            abort(403)
+
 def login_required(fn):
- @wraps(fn)
- def wrapped(*a,**k):
-  if not session.get('uid'): return redirect('/login')
-  return fn(*a,**k)
- return wrapped
-@app.route('/login',methods=['GET','POST'])
-@app.route('/register',methods=['GET','POST'])
+    @wraps(fn)
+    def wrapped(*a, **k):
+        if not session.get('uid'):
+            return redirect('/login')
+        return fn(*a, **k)
+    return wrapped
+
+@app.route('/login', methods=['GET','POST'])
+@app.route('/register', methods=['GET','POST'])
 @limiter.limit("10 per minute")
 def auth():
- page=request.path[1:]
- if request.method=='POST':
-  u=request.form.get('username','').strip().lower(); p=request.form.get('password','')
-  if not u or len(u)>50 or len(p)>128 or not p: return show(page,'Invalid credentials.')
-  if page=='register':
-   if len(p)<12:return show(page,'Use at least 12 characters.')
-   try: db.table('users').insert({'username':u,'password':generate_password_hash(p)}).execute()
-   except Exception:return show(page,'Unable to register. Username may already exist.')
-   return redirect('/login')
-  rows=db.table('users').select('id,username,password').eq('username',u).limit(1).execute().data
-  if rows and check_password_hash(rows[0]['password'],p):
-   session.clear();session.update(uid=rows[0]['id'],username=u);return redirect('/')
-  return show(page,'Invalid credentials.')
- return show(page)
+    page = request.path[1:]
+
+    if request.method == 'POST':
+        u = request.form.get('username','').strip().lower()
+        p = request.form.get('password','')
+
+        if not u or len(u)>50 or not p or len(p)>128:
+            return show(page,'Invalid credentials.')
+
+        if page == 'register':
+            if len(p)<12:
+                return show(page,'Use at least 12 characters.')
+
+            try:
+                db.table('users').insert({
+                    'username':u,
+                    'password':generate_password_hash(p)
+                }).execute()
+            except Exception:
+                return show(page,'Unable to register.')
+
+            return redirect('/login')
+
+        rows = db.table('users').select(
+            'id,username,password'
+        ).eq('username',u).limit(1).execute().data
+
+        if rows and check_password_hash(rows[0]['password'],p):
+            session.clear()
+            session.update(uid=rows[0]['id'],username=u)
+            return redirect('/')
+
+        return show(page,'Invalid credentials.')
+
+    return show(page)
+
 @app.get('/')
 @login_required
-def home():return show('home')
+def home():
+    return show('home')
+
 @app.post('/logout')
-def logout():session.clear();return redirect('/login')
+def logout():
+    session.clear()
+    return redirect('/login')
+
+def records(table):
+    return db.table(table).select('*').eq(
+        'user_id',session['uid']
+    ).execute().data
+
+def owned(table, ident):
+    if ident is None:
+        abort(400)
+
+    rows = db.table(table).select('*').eq(
+        'id',ident
+    ).eq(
+        'user_id',session['uid']
+    ).limit(1).execute().data
+
+    if not rows:
+        abort(404)
+
+    return rows[0]
+
+def panel(page, template, **values):
+    return show(
+        page,
+        extra=render_template_string(
+            template,
+            csrf=session.setdefault('csrf',secrets.token_hex(32)),
+            **values
+        )
+    )
+
 @app.route('/ads',methods=['GET','POST'])
 @app.route('/groups',methods=['GET','POST'])
 @login_required
 def manage():
- page=request.path[1:]; ads=page=='ads'; table='advertisements' if ads else 'promotion_groups'; uid=session['uid']
- if request.method=='POST':
-  if request.form.get('delete'):
-   if not request.form['delete'].isdigit():abort(400)
-   db.table(table).delete().eq('id',int(request.form['delete'])).eq('user_id',uid).execute()
-  else:
-   n=request.form.get('name','').strip(); c=request.form.get('content','').strip(); interval=request.form.get('interval','60')
-   if not n or len(n)>100 or not c or len(c)>(4096 if ads else 200) or (ads and interval not in ['60','180','360','720','1440']):abort(400)
-   data={'user_id':uid,**({'title':n,'message':c,'interval_minutes':int(interval)} if ads else {'group_name':n,'group_reference':c,'approved':0})}
-   try:db.table(table).insert(data).execute()
-   except Exception:return show(page,'Unable to save. Check for duplicates.',db.table(table).select('*').eq('user_id',uid).execute().data)
-  return redirect(request.path)
- return show(page,items=db.table(table).select('*').eq('user_id',uid).execute().data)
+    page = request.path[1:]
+    ads = page == 'ads'
+    table = 'advertisements' if ads else 'promotion_groups'
+    uid = session['uid']
+
+    if request.method == 'POST':
+        if request.form.get('delete'):
+            ident = request.form.get('delete',type=int)
+            owned(table,ident)
+            db.table(table).delete().eq(
+                'id',ident
+            ).eq('user_id',uid).execute()
+
+        else:
+            n = request.form.get('name','').strip()
+            c = request.form.get('content','').strip()
+            interval = request.form.get('interval','60')
+
+            if not n or len(n)>100 or not c:
+                abort(400)
+
+            if len(c)>(4096 if ads else 200):
+                abort(400)
+
+            if ads:
+                if interval not in ['60','180','360','720','1440']:
+                    abort(400)
+
+                data = {
+                    'user_id':uid,
+                    'title':n,
+                    'message':c,
+                    'interval_minutes':int(interval)
+                }
+            else:
+                data = {
+                    'user_id':uid,
+                    'group_name':n,
+                    'group_reference':c,
+                    'approved':0
+                }
+
+            try:
+                db.table(table).insert(data).execute()
+            except Exception:
+                return show(page,'Unable to save.',records(table))
+
+        return redirect(request.path)
+
+    return show(page,items=records(table))
+
 @app.get('/telegram')
 @login_required
 def telegram_settings():
-    accounts = db.table('telegram_accounts').select(
-        'telegram_username,connected'
-    ).eq('user_id',session['uid']).limit(1).execute().data
-
-    account = accounts[0] if accounts else {}
-
-    return render_template_string("""
-    <!DOCTYPE html>
-    <html>
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>VIXEN | Telegram</title>
-    <style>
-    body {
-        background:#10070b;
-        color:white;
-        font:16px Arial;
-        max-width:620px;
-        margin:auto;
-        padding:24px;
-    }
-    h1 {color:#ff3158;letter-spacing:9px}
-    section {
-        background:#211018;
-        border:1px solid #652035;
-        border-radius:18px;
-        padding:20px;
-    }
-    a {color:#ff6482}
-    button {
-        width:100%;
-        padding:15px;
-        background:#a80030;
-        color:white;
-        border:0;
-        border-radius:10px;
-    }
-    </style>
-    <h1>VIXEN</h1>
-    <p><a href="/">Back to Dashboard</a></p>
+    return panel('telegram','''
     <section>
-        <h2>Telegram Account</h2>
-        <p>Status: {{status}}</p>
-        <p>{{username}}</p>
-        <button disabled>CONNECT TELEGRAM</button>
-        <p>Secure authorization pending.</p>
+    <h2>Telegram</h2>
+    <p>Share advertisements through your installed Telegram app.</p>
+    <p>No Telegram account session is stored.</p>
+    <a href="/ads">CHOOSE ADVERTISEMENT</a>
     </section>
-    </html>
-    """,
-    status="Connected" if account.get("connected") else "Disconnected",
-    username=account.get("telegram_username") or "")
-from urllib.parse import urlencode
-
-@app.get('/share-ad/<int:ad_id>')
-@login_required
-def share_ad(ad_id):
-    rows = db.table('advertisements').select(
-        'message'
-    ).eq('id', ad_id).eq(
-        'user_id', session['uid']
-    ).limit(1).execute().data
-
-    if not rows:
-        abort(404)
-
-    link = 'https://t.me/share/url?' + urlencode({
-        'url': '',
-        'text': rows[0]['message']
-    })
-
-    return redirect(link)
-HTML = HTML.replace(
-    "<p>{{item.message if page=='ads' else item.group_reference}}</p>",
-    """
-    <p>{{item.message if page=='ads' else item.group_reference}}</p>
-    {% if page=='ads' %}
-    <a href="/share-ad/{{item.id}}">
-        <button type="button">OPEN IN TELEGRAM</button>
-    </a>
-    {% endif %}
-    """
-)
-HTML = HTML.replace(
-    '/share-ad/',
-    '/open-telegram/'
-).replace(
-    '/telegram-app/',
-    '/open-telegram/'
-)
+    ''')
 
 @app.get('/open-telegram/<int:ad_id>')
+@app.get('/share-ad/<int:ad_id>')
+@app.get('/telegram-app/<int:ad_id>')
 @login_required
-def open_telegram(ad_id):
-    from urllib.parse import urlencode
-
-    rows = db.table('advertisements').select(
-        'message'
-    ).eq('id', ad_id).eq(
-        'user_id', session['uid']
-    ).limit(1).execute().data
-
-    if not rows:
-        abort(404)
-
-    query = urlencode({
-        'url': '',
-        'text': rows[0]['message']
-    })
+def launch(ad_id):
+    ad = owned('advertisements',ad_id)
 
     link = (
-        'intent://msg_url?' + query +
-        '#Intent;scheme=tg;'
-        'package=org.telegram.messenger;end'
+        'intent://msg_url?' +
+        urlencode({'url':'','text':ad['message']}) +
+        '#Intent;scheme=tg;package=org.telegram.messenger;end'
     )
 
-    return render_template_string("""
-    <body style="background:#10070b;color:white;
-    font-family:Arial;padding:25px">
-    <h1 style="color:#ff3158">VIXEN</h1>
-    <a href="{{link}}" style="display:block;
-    background:#a80030;color:white;padding:18px;
-    border-radius:12px;text-align:center">
+    return panel('launch','''
+    <section>
+    <h2>{{ad.title}}</h2>
+    <p>{{ad.message}}</p>
+    <a href="{{link}}" style="display:block;background:#a80030;color:white;padding:18px;border-radius:12px;text-align:center">
     LAUNCH TELEGRAM APP
     </a>
-    <p><a href="/ads" style="color:pink">
-    Go back</a></p>
-    </body>
-    """, link=link)
+    <p>Choose your permitted group and confirm sending.</p>
+    </section>
+    ''',ad=ad,link=link)
+
+@app.route('/edit-ad/<int:ad_id>',methods=['GET','POST'])
+@login_required
+def edit_ad(ad_id):
+    ad = owned('advertisements',ad_id)
+
+    if request.method == 'POST':
+        title = request.form.get('title','').strip()
+        message = request.form.get('message','').strip()
+
+        if not 1<=len(title)<=100 or not 1<=len(message)<=4096:
+            abort(400)
+
+        db.table('advertisements').update({
+            'title':title,
+            'message':message
+        }).eq('id',ad_id).eq(
+            'user_id',session['uid']
+        ).execute()
+
+        return redirect('/ads')
+
+    return panel('edit','''
+    <section>
+    <h2>Edit advertisement</h2>
+    <form method="post">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+    <input name="title" value="{{ad.title}}" maxlength="100" required>
+    <textarea name="message" maxlength="4096" required>{{ad.message}}</textarea>
+    <button>SAVE CHANGES</button>
+    </form>
+    </section>
+    ''',ad=ad)
+
+@app.route('/schedule',methods=['GET','POST'])
+@login_required
+def schedule():
+    uid = session['uid']
+    table = db.table('promotion_schedules')
+
+    if request.method == 'POST':
+        action = request.form.get('action')
+
+        if action == 'start':
+            ad = owned(
+                'advertisements',
+                request.form.get('ad',type=int)
+            )
+            group = owned(
+                'promotion_groups',
+                request.form.get('group',type=int)
+            )
+            minutes = request.form.get('minutes',type=int)
+
+            if not minutes or not 60<=minutes<=10080:
+                abort(400)
+
+            if request.form.get('permission')!='yes':
+                abort(400)
+
+            table.upsert({
+                'user_id':uid,
+                'ad_id':ad['id'],
+                'group_id':group['id'],
+                'minutes':minutes,
+                'active':True,
+                'due_at':datetime.now(timezone.utc).isoformat()
+            },on_conflict='user_id').execute()
+
+        elif action == 'stop':
+            table.update({
+                'active':False
+            }).eq('user_id',uid).execute()
+
+        elif action == 'done':
+            rows = records('promotion_schedules')
+
+            if not rows or not rows[0]['active']:
+                abort(400)
+
+            r = rows[0]
+            ad = owned('advertisements',r['ad_id'])
+            group = owned('promotion_groups',r['group_id'])
+            due = datetime.fromisoformat(
+                r['due_at'].replace('Z','+00:00')
+            )
+
+            if due > datetime.now(timezone.utc):
+                abort(400)
+
+            next_due = datetime.now(timezone.utc)+timedelta(
+                minutes=r['minutes']
+            )
+
+            updated = table.update({
+                'due_at':next_due.isoformat()
+            }).eq('user_id',uid).eq(
+                'due_at',r['due_at']
+            ).eq('active',True).execute()
+
+            if updated.data:
+                db.table('promotion_activity').insert({
+                    'user_id':uid,
+                    'description':'Manually marked sent: '+ad['title']+' / '+group['group_name']
+                }).execute()
+
+        else:
+            abort(400)
+
+        return redirect('/schedule')
+
+    rows = records('promotion_schedules')
+    r = rows[0] if rows else None
+
+    return panel('schedule','''
+    <section>
+    <h2>Promotion scheduler</h2>
+    <small>Manual reminders only</small>
+    <form method="post">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+    <input type="hidden" name="action" value="start">
+
+    <p>Select advertisement</p>
+    <select name="ad" required>
+    {% for a in ads %}
+    <option value="{{a.id}}">{{a.title}}</option>
+    {% endfor %}
+    </select>
+
+    <p>Select group</p>
+    <select name="group" required>
+    {% for g in groups %}
+    <option value="{{g.id}}">{{g.group_name}}</option>
+    {% endfor %}
+    </select>
+
+    <p>Interval in minutes</p>
+    <input name="minutes" type="number" min="60" max="10080" value="60" required>
+
+    <label>
+    <input style="width:auto" type="checkbox" name="permission" value="yes" required>
+    Group permits these promotions
+    </label>
+
+    <button>START SCHEDULE</button>
+    </form>
+    </section>
+
+    {% if r and r.active %}
+    <section>
+    <h2>ACTIVE SCHEDULE</h2>
+    <p id="countdown" data-due="{{r.due_at}}"></p>
+
+    <p>Selected group:
+    {% for g in groups if g.id==r.group_id %}
+    {{g.group_name}}
+    {% endfor %}
+    </p>
+
+    <a href="/open-telegram/{{r.ad_id}}">
+    OPEN ADVERTISEMENT IN TELEGRAM
+    </a>
+
+    <form method="post">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+    <button name="action" value="done" id="done" disabled>
+    MARK MANUALLY SENT
+    </button>
+    <button name="action" value="stop">
+    STOP SCHEDULE
+    </button>
+    </form>
+    </section>
+
+    <script>
+    const c=document.getElementById('countdown');
+    function tick(){
+        let n=Math.max(0,Math.ceil(
+            (Date.parse(c.dataset.due)-Date.now())/1000
+        ));
+        c.textContent=n?
+            Math.floor(n/3600)+'h '+
+            Math.floor(n%3600/60)+'m '+
+            n%60+'s':
+            'READY FOR PROMOTION';
+        document.getElementById('done').disabled=n>0;
+    }
+    tick();
+    setInterval(tick,1000);
+    </script>
+    {% else %}
+    <section>
+    <h2>INACTIVE</h2>
+    <p>No active promotion schedule.</p>
+    </section>
+    {% endif %}
+    ''',
+    ads=records('advertisements'),
+    groups=records('promotion_groups'),
+    r=r)
+
+@app.get('/activity')
+@login_required
+def activity():
+    rows = db.table('promotion_activity').select('*').eq(
+        'user_id',session['uid']
+    ).order(
+        'created_at',desc=True
+    ).limit(100).execute().data
+
+    return panel('activity','''
+    <section>
+    <h2>Activity history</h2>
+    <small>Manually recorded promotions</small>
+    {% for row in rows %}
+    <p>{{row.description}}</p>
+    <small>{{row.created_at}}</small>
+    <hr>
+    {% else %}
+    <p>No activity yet.</p>
+    {% endfor %}
+    </section>
+    ''',rows=rows)
+
+@app.get('/settings')
+@login_required
+def settings():
+    return panel('settings','''
+    <section>
+    <h2>My account</h2>
+    <p>Username: {{session.username}}</p>
+    <p>Version: VIXEN 2.0</p>
+    <p>Mode: Manual promotion</p>
+    <form method="post" action="/logout">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+    <button>LOG OUT</button>
+    </form>
+    </section>
+    ''')

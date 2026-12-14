@@ -710,3 +710,100 @@ def live_queue():
     sent=sum(r['status']=='sent' for r in rows),
     failed=sum(r['status']=='failed' for r in rows),
     cancelled=sum(r['status']=='cancelled' for r in rows))
+HTML = HTML.replace(
+    '<a href="/schedule">Scheduler</a>',
+    '<a href="/multi-schedule">Scheduler</a>'
+)
+
+@app.route('/multi-schedule', methods=['GET','POST'])
+@login_required
+def multi_schedule():
+    uid = session['uid']
+
+    if request.method == 'POST':
+        ad = owned(
+            'advertisements',
+            request.form.get('ad', type=int)
+        )
+
+        minutes = request.form.get('minutes', type=int)
+        selected = request.form.getlist('groups')
+
+        if not minutes or not 30 <= minutes <= 10080:
+            abort(400)
+
+        if not selected or request.form.get('permission') != 'yes':
+            abort(400)
+
+        groups = [
+            owned('promotion_groups', int(g))
+            for g in selected
+        ]
+
+        for group in groups:
+            db.table('vixen_group_schedules').upsert({
+                'user_id': uid,
+                'ad_id': ad['id'],
+                'group_id': group['id'],
+                'interval_minutes': minutes,
+                'active': False,
+                'next_run': None
+            }, on_conflict='user_id,ad_id,group_id').execute()
+
+        return redirect('/multi-schedule')
+
+    return panel('schedule', '''
+    <section>
+    <h2>PROMOTION SETTINGS</h2>
+
+    <form method="post">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+
+    <p>Select advertisement</p>
+    <select name="ad" required>
+    {% for a in ads %}
+    <option value="{{a.id}}">{{a.title}}</option>
+    {% endfor %}
+    </select>
+
+    <h2>Select groups</h2>
+    {% for g in groups %}
+    <label style="display:block;padding:10px">
+    <input type="checkbox" name="groups"
+    value="{{g.id}}" style="width:auto">
+    {{g.group_name}}
+    </label>
+    {% endfor %}
+
+    <p>Interval in minutes</p>
+    <input type="number" name="minutes"
+    min="30" max="10080" value="30" required>
+
+    <label>
+    <input type="checkbox" name="permission"
+    value="yes" style="width:auto" required>
+    These groups permit automated promotions.
+    </label>
+
+    <button>SAVE CONFIGURATION</button>
+    </form>
+    </section>
+
+    <section>
+    <h2>SAVED SCHEDULES</h2>
+    {% for s in schedules %}
+    {% for g in groups if g.id == s.group_id %}
+    <p>{{g.group_name}}</p>
+    {% endfor %}
+    <small>Every {{s.interval_minutes}} minutes</small>
+    <p>Inactive - sending not connected</p>
+    <hr>
+    {% else %}
+    <p>No saved schedules.</p>
+    {% endfor %}
+    <a href="/queue">VIEW LIVE QUEUE</a>
+    </section>
+    ''',
+    ads=records('advertisements'),
+    groups=records('promotion_groups'),
+    schedules=records('vixen_group_schedules'))

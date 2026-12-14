@@ -646,3 +646,16 @@ def settings():
     </form>
     </section>
     ''')
+@app.get('/telegram-check')
+@login_required
+def telegram_check():
+    api_id = os.environ.get('TELEGRAM_API_ID', '')
+    api_hash = os.environ.get('TELEGRAM_API_HASH', '')
+
+    if not api_id.isdigit():
+        return "Telegram API ID missing or invalid."
+
+    if len(api_hash) != 32:
+        return "Telegram API hash missing or invalid."
+
+    return "Telegram API configuration ready."

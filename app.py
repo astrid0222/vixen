@@ -62,3 +62,56 @@ def manage():
    except Exception:return show(page,'Unable to save. Check for duplicates.',db.table(table).select('*').eq('user_id',uid).execute().data)
   return redirect(request.path)
  return show(page,items=db.table(table).select('*').eq('user_id',uid).execute().data)
+@app.get('/telegram')
+@login_required
+def telegram_settings():
+    accounts = db.table('telegram_accounts').select(
+        'telegram_username,connected'
+    ).eq('user_id',session['uid']).limit(1).execute().data
+
+    account = accounts[0] if accounts else {}
+
+    return render_template_string("""
+    <!DOCTYPE html>
+    <html>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>VIXEN | Telegram</title>
+    <style>
+    body {
+        background:#10070b;
+        color:white;
+        font:16px Arial;
+        max-width:620px;
+        margin:auto;
+        padding:24px;
+    }
+    h1 {color:#ff3158;letter-spacing:9px}
+    section {
+        background:#211018;
+        border:1px solid #652035;
+        border-radius:18px;
+        padding:20px;
+    }
+    a {color:#ff6482}
+    button {
+        width:100%;
+        padding:15px;
+        background:#a80030;
+        color:white;
+        border:0;
+        border-radius:10px;
+    }
+    </style>
+    <h1>VIXEN</h1>
+    <p><a href="/">Back to Dashboard</a></p>
+    <section>
+        <h2>Telegram Account</h2>
+        <p>Status: {{status}}</p>
+        <p>{{username}}</p>
+        <button disabled>CONNECT TELEGRAM</button>
+        <p>Secure authorization pending.</p>
+    </section>
+    </html>
+    """,
+    status="Connected" if account.get("connected") else "Disconnected",
+    username=account.get("telegram_username") or "")

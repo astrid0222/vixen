@@ -135,3 +135,14 @@ def share_ad(ad_id):
     })
 
     return redirect(link)
+HTML = HTML.replace(
+    "<p>{{item.message if page=='ads' else item.group_reference}}</p>",
+    """
+    <p>{{item.message if page=='ads' else item.group_reference}}</p>
+    {% if page=='ads' %}
+    <a href="/share-ad/{{item.id}}">
+        <button type="button">OPEN IN TELEGRAM</button>
+    </a>
+    {% endif %}
+    """
+)

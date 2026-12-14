@@ -146,3 +146,49 @@ HTML = HTML.replace(
     {% endif %}
     """
 )
+HTML = HTML.replace(
+    '/share-ad/',
+    '/open-telegram/'
+).replace(
+    '/telegram-app/',
+    '/open-telegram/'
+)
+
+@app.get('/open-telegram/<int:ad_id>')
+@login_required
+def open_telegram(ad_id):
+    from urllib.parse import urlencode
+
+    rows = db.table('advertisements').select(
+        'message'
+    ).eq('id', ad_id).eq(
+        'user_id', session['uid']
+    ).limit(1).execute().data
+
+    if not rows:
+        abort(404)
+
+    query = urlencode({
+        'url': '',
+        'text': rows[0]['message']
+    })
+
+    link = (
+        'intent://msg_url?' + query +
+        '#Intent;scheme=tg;'
+        'package=org.telegram.messenger;end'
+    )
+
+    return render_template_string("""
+    <body style="background:#10070b;color:white;
+    font-family:Arial;padding:25px">
+    <h1 style="color:#ff3158">VIXEN</h1>
+    <a href="{{link}}" style="display:block;
+    background:#a80030;color:white;padding:18px;
+    border-radius:12px;text-align:center">
+    LAUNCH TELEGRAM APP
+    </a>
+    <p><a href="/ads" style="color:pink">
+    Go back</a></p>
+    </body>
+    """, link=link)

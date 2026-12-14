@@ -659,3 +659,54 @@ def telegram_check():
         return "Telegram API hash missing or invalid."
 
     return "Telegram API configuration ready."
+HTML = HTML.replace(
+    '<a href="/activity">Activity</a>',
+    '<a href="/activity">Activity</a>'
+    '<a href="/queue">Live Queue</a>'
+)
+
+@app.get('/queue')
+@login_required
+def live_queue():
+    rows = db.table('vixen_queue').select(
+        '*'
+    ).eq(
+        'user_id', session['uid']
+    ).order(
+        'scheduled_at'
+    ).limit(100).execute().data
+
+    return panel('activity', '''
+    <meta http-equiv="refresh" content="15">
+
+    <section>
+    <h2>LIVE QUEUE</h2>
+    <small>Refreshes every 15 seconds</small>
+    <p>Pending: {{pending}}</p>
+    <p>Scheduled: {{scheduled}}</p>
+    <p>Sent: {{sent}}</p>
+    <p>Failed: {{failed}}</p>
+    <p>Cancelled: {{cancelled}}</p>
+    </section>
+
+    {% for row in rows %}
+    <section>
+    <h2>Queue #{{row.id}}</h2>
+    <p>Status: {{row.status|upper}}</p>
+    <p>Delivery: {{row.scheduled_at}}</p>
+    {% if row.error_message %}
+    <p>{{row.error_message}}</p>
+    {% endif %}
+    </section>
+    {% else %}
+    <section>
+    <p>No queued promotions yet.</p>
+    </section>
+    {% endfor %}
+    ''',
+    rows=rows,
+    pending=sum(r['status']=='pending' for r in rows),
+    scheduled=sum(r['status']=='scheduled' for r in rows),
+    sent=sum(r['status']=='sent' for r in rows),
+    failed=sum(r['status']=='failed' for r in rows),
+    cancelled=sum(r['status']=='cancelled' for r in rows))

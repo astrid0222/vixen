@@ -115,3 +115,23 @@ def telegram_settings():
     """,
     status="Connected" if account.get("connected") else "Disconnected",
     username=account.get("telegram_username") or "")
+from urllib.parse import urlencode
+
+@app.get('/share-ad/<int:ad_id>')
+@login_required
+def share_ad(ad_id):
+    rows = db.table('advertisements').select(
+        'message'
+    ).eq('id', ad_id).eq(
+        'user_id', session['uid']
+    ).limit(1).execute().data
+
+    if not rows:
+        abort(404)
+
+    link = 'https://t.me/share/url?' + urlencode({
+        'url': '',
+        'text': rows[0]['message']
+    })
+
+    return redirect(link)
